@@ -1,41 +1,37 @@
-import { ChromaClient, Collection } from 'chromadb';
+import { Pinecone } from '@pinecone-database/pinecone';
 import { logger } from '../utils/logger';
 
+const pinecone = new Pinecone({
+  apiKey: process.env.PINECONE_API_KEY!,
+});
+
+// Pinecone index name - set via env or default
+const INDEX_NAME = process.env.PINECONE_INDEX || 'doctor-ai-memory';
+
 export class VectorStore {
-  private client: ChromaClient;
-  private collection: Collection | null = null;
-  private readonly collectionName = 'medical_memory';
+  private index: ReturnType<typeof pinecone.index>;
 
   constructor() {
-    const host = process.env.CHROMA_HOST || 'localhost';
-    const port = process.env.CHROMA_PORT || '8000';
-    
-    this.client = new ChromaClient({
-      path: `http://${host}:${port}`,
-    });
+    this.index = pinecone.index(INDEX_NAME);
   }
 
   /**
-   * Initialize the vector store collection
+   * Initialize the vector store (no-op for Pinecone — index is managed in dashboard)
    */
   async initialize(): Promise<void> {
     try {
-      this.collection = await this.client.getOrCreateCollection({
-        name: this.collectionName,
-        metadata: { 
-          description: 'Medical AI assistant memory storage',
-          'hnsw:space': 'cosine'
-        },
+      const stats = await this.index.describeIndexStats();
+      logger.info('Pinecone index connected', {
+        totalVectorCount: stats.totalRecordCount,
       });
-      logger.info('Vector store initialized');
     } catch (error) {
-      logger.error('Failed to initialize vector store:', error);
+      logger.error('Failed to connect to Pinecone index:', error);
       throw error;
     }
   }
 
   /**
-   * Add embeddings to the vector store
+   * Add embeddings to Pinecone
    */
   async addEmbeddings(params: {
     ids: string[];
@@ -43,26 +39,26 @@ export class VectorStore {
     documents: string[];
     metadatas?: Record<string, any>[];
   }): Promise<void> {
-    if (!this.collection) {
-      throw new Error('Vector store not initialized');
-    }
-
     try {
-      await this.collection.add({
-        ids: params.ids,
-        embeddings: params.embeddings,
-        documents: params.documents,
-        metadatas: params.metadatas,
-      });
-      logger.info(`Added ${params.ids.length} embeddings to vector store`);
+      const vectors = params.ids.map((id, i) => ({
+        id,
+        values: params.embeddings[i],
+        metadata: {
+          document: params.documents[i],
+          ...(params.metadatas?.[i] || {}),
+        },
+      }));
+
+      await this.index.upsert(vectors);
+      logger.info(`Upserted ${vectors.length} vectors to Pinecone`);
     } catch (error) {
-      logger.error('Failed to add embeddings:', error);
+      logger.error('Failed to add embeddings to Pinecone:', error);
       throw error;
     }
   }
 
   /**
-   * Query similar embeddings
+   * Query similar embeddings from Pinecone
    */
   async querySimilar(params: {
     queryEmbedding: number[];
@@ -74,42 +70,49 @@ export class VectorStore {
     documents: string[][];
     metadatas: Record<string, any>[][];
   }> {
-    if (!this.collection) {
-      throw new Error('Vector store not initialized');
-    }
-
     try {
-      const results = await this.collection.query({
-        queryEmbeddings: [params.queryEmbedding],
-        nResults: params.nResults || 5,
-        where: params.where,
-      });
-
-      return {
-        ids: results.ids,
-        distances: results.distances || [],
-        documents: results.documents || [],
-        metadatas: results.metadatas || [],
+      const queryParams: any = {
+        vector: params.queryEmbedding,
+        topK: params.nResults || 5,
+        includeMetadata: true,
       };
+
+      // Pinecone metadata filter (same key-value shape as Chroma's where)
+      if (params.where && Object.keys(params.where).length > 0) {
+        queryParams.filter = params.where;
+      }
+
+      const response = await this.index.query(queryParams);
+      const matches = response.matches || [];
+
+      // Map back to the same shape the RAGEngine expects
+      const ids: string[][] = [matches.map(m => m.id)];
+      // Pinecone returns score (cosine similarity 0-1), convert to distance
+      const distances: number[][] = [matches.map(m => 1 - (m.score ?? 0))];
+      const documents: string[][] = [matches.map(m => (m.metadata?.document as string) || '')];
+      const metadatas: Record<string, any>[][] = [
+        matches.map(m => {
+          const { document: _doc, ...rest } = (m.metadata as Record<string, any>) || {};
+          return rest;
+        }),
+      ];
+
+      return { ids, distances, documents, metadatas };
     } catch (error) {
-      logger.error('Failed to query vector store:', error);
+      logger.error('Failed to query Pinecone:', error);
       throw error;
     }
   }
 
   /**
-   * Delete embeddings by IDs
+   * Delete embeddings by IDs from Pinecone
    */
   async deleteEmbeddings(ids: string[]): Promise<void> {
-    if (!this.collection) {
-      throw new Error('Vector store not initialized');
-    }
-
     try {
-      await this.collection.delete({ ids });
-      logger.info(`Deleted ${ids.length} embeddings from vector store`);
+      await this.index.deleteMany(ids);
+      logger.info(`Deleted ${ids.length} vectors from Pinecone`);
     } catch (error) {
-      logger.error('Failed to delete embeddings:', error);
+      logger.error('Failed to delete embeddings from Pinecone:', error);
       throw error;
     }
   }

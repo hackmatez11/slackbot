@@ -1,22 +1,17 @@
-import OpenAI from 'openai';
+import { GoogleGenerativeAI } from '@google/generative-ai';
 import { logger } from '../utils/logger';
 
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY,
-});
+const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY!);
 
 export class EmbeddingService {
   /**
-   * Generate embeddings for text using OpenAI
+   * Generate embeddings for text using Gemini text-embedding-004
    */
   static async generateEmbedding(text: string): Promise<number[]> {
     try {
-      const response = await openai.embeddings.create({
-        model: 'text-embedding-3-small',
-        input: text,
-      });
-
-      return response.data[0].embedding;
+      const model = genAI.getGenerativeModel({ model: 'text-embedding-004' });
+      const result = await model.embedContent(text);
+      return result.embedding.values;
     } catch (error) {
       logger.error('Failed to generate embedding:', error);
       throw error;
@@ -28,12 +23,11 @@ export class EmbeddingService {
    */
   static async generateEmbeddings(texts: string[]): Promise<number[][]> {
     try {
-      const response = await openai.embeddings.create({
-        model: 'text-embedding-3-small',
-        input: texts,
-      });
-
-      return response.data.map(d => d.embedding);
+      const model = genAI.getGenerativeModel({ model: 'text-embedding-004' });
+      const results = await Promise.all(
+        texts.map(text => model.embedContent(text))
+      );
+      return results.map(r => r.embedding.values);
     } catch (error) {
       logger.error('Failed to generate embeddings:', error);
       throw error;

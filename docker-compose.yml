@@ -1,66 +1,26 @@
 version: '3.8'
 
 services:
-  # PostgreSQL Database
-  postgres:
-    image: postgres:16-alpine
-    container_name: doctor-ai-postgres
-    environment:
-      POSTGRES_USER: doctor_ai
-      POSTGRES_PASSWORD: doctor_ai_password
-      POSTGRES_DB: doctor_ai_assistant
-    ports:
-      - "5432:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U doctor_ai"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
-  # ChromaDB Vector Store
-  chromadb:
-    image: ghcr.io/chroma-core/chroma:latest
-    container_name: doctor-ai-chromadb
-    ports:
-      - "8000:8000"
-    volumes:
-      - chroma_data:/chroma/chroma
-    environment:
-      - IS_PERSISTENT=TRUE
-      - ANONYMIZED_TELEMETRY=FALSE
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/heartbeat"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
   # Doctor AI Assistant Application
   app:
     build: .
     container_name: doctor-ai-app
-    depends_on:
-      postgres:
-        condition: service_healthy
-      chromadb:
-        condition: service_healthy
     environment:
       # Slack Configuration
       SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN}
       SLACK_SIGNING_SECRET: ${SLACK_SIGNING_SECRET}
       SLACK_APP_TOKEN: ${SLACK_APP_TOKEN}
       
-      # OpenAI Configuration
-      OPENAI_API_KEY: ${OPENAI_API_KEY}
-      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4-turbo-preview}
+      # Gemini Configuration
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-1.5-flash}
       
-      # Database Configuration
-      DATABASE_URL: postgresql://doctor_ai:doctor_ai_password@postgres:5432/doctor_ai_assistant
+      # Database Configuration (Neon online PostgreSQL)
+      DATABASE_URL: ${DATABASE_URL}
       
-      # ChromaDB Configuration
-      CHROMA_HOST: chromadb
-      CHROMA_PORT: 8000
+      # Pinecone Configuration
+      PINECONE_API_KEY: ${PINECONE_API_KEY}
+      PINECONE_INDEX: ${PINECONE_INDEX:-doctor-ai-memory}
       
       # Security
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
@@ -74,14 +34,8 @@ services:
     restart: unless-stopped
     command: >
       sh -c "
-        echo 'Waiting for services...' &&
-        sleep 5 &&
         echo 'Running database migrations...' &&
         npx prisma migrate deploy &&
         echo 'Starting application...' &&
         npm start
       "
-
-volumes:
-  postgres_data:
-  chroma_data:

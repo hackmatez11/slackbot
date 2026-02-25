@@ -4,7 +4,7 @@ export interface Config {
     signingSecret: string;
     appToken: string;
   };
-  openai: {
+  gemini: {
     apiKey: string;
     model: string;
   };
@@ -31,9 +31,9 @@ export const config: Config = {
     signingSecret: process.env.SLACK_SIGNING_SECRET || '',
     appToken: process.env.SLACK_APP_TOKEN || '',
   },
-  openai: {
-    apiKey: process.env.OPENAI_API_KEY || '',
-    model: process.env.OPENAI_MODEL || 'gpt-4-turbo-preview',
+  gemini: {
+    apiKey: process.env.GEMINI_API_KEY || '',
+    model: process.env.GEMINI_MODEL || 'gemini-1.5-flash',
   },
   database: {
     url: process.env.DATABASE_URL || '',
@@ -57,7 +57,7 @@ export function validateConfig(): void {
     'SLACK_BOT_TOKEN',
     'SLACK_SIGNING_SECRET',
     'SLACK_APP_TOKEN',
-    'OPENAI_API_KEY',
+    'GEMINI_API_KEY',
     'DATABASE_URL',
   ];
 

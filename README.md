@@ -39,10 +39,10 @@ This system implements a modern, LLM-native architecture where:
 │   SPECIALIZED AGENTS    │        │      MEMORY LAYER           │
 │  ┌─────────────────┐    │        │  ┌──────────────────────┐  │
 │  │ Surgery         │    │        │  │ Vector Store         │  │
-│  │ Scheduler       │    │        │  │ (ChromaDB)           │  │
+│  │ Scheduler       │    │        │  │ (Pinecone)           │  │
 │  ├─────────────────┤    │        │  ├──────────────────────┤  │
 │  │ Patient         │    │        │  │ Embeddings           │  │
-│  │ Intake          │    │        │  │ (OpenAI)             │  │
+│  │ Intake          │    │        │  │ (Gemini)             │  │
 │  ├─────────────────┤    │        │  ├──────────────────────┤  │
 │  │ Reminder        │    │        │  │ PostgreSQL           │  │
 │  ├─────────────────┤    │        │  │ (Structured Data)    │  │
@@ -74,11 +74,11 @@ RAG enhances LLM responses by retrieving relevant information from memory before
 ### RAG Flow
 
 1. **Embedding Generation**
-   - User input is converted to a vector embedding using OpenAI's embedding model
+   - User input is converted to a vector embedding using Gemini's `text-embedding-004` model
    - Same process for storing: all memories are embedded when stored
 
 2. **Semantic Search**
-   - Query embedding is compared against stored embeddings in ChromaDB
+   - Query embedding is compared against stored embeddings in Pinecone
    - Cosine similarity determines relevance
    - Top K most relevant memories are retrieved
 
@@ -192,8 +192,8 @@ The receiving agent:
 
 ### 4. RAG Engine
 - **Components**:
-  - `EmbeddingService` - OpenAI embeddings
-  - `VectorStore` - ChromaDB for similarity search
+  - `EmbeddingService` - Gemini `text-embedding-004` embeddings
+  - `VectorStore` - Pinecone for similarity search
   - `RAGEngine` - Orchestrates retrieval and storage
 - **Features**:
   - Semantic memory storage
@@ -273,16 +273,17 @@ The receiving agent:
 ### Prerequisites
 
 - Node.js 20+
-- Docker and Docker Compose
-- OpenAI API key
-- Slack workspace (admin access)
+- Slack workspace with admin access
+- [Google AI Studio](https://aistudio.google.com/) account (Gemini API key)
+- [Neon](https://neon.tech) account (free serverless PostgreSQL)
+- [Pinecone](https://app.pinecone.io) account (free vector database)
 
 ### 1. Clone and Install
 
 ```bash
 git clone <repository-url>
 cd doctor-ai-assistant
-npm install
+npm install --legacy-peer-deps
 ```
 
 ### 2. Environment Configuration
@@ -293,127 +294,103 @@ Copy the example environment file:
 cp .env.example .env
 ```
 
-Edit `.env` with your credentials:
+Fill in `.env` with your credentials:
 
 ```env
-# Slack Configuration (see Slack Setup below)
+# Slack — from https://api.slack.com/apps
 SLACK_BOT_TOKEN=xoxb-your-bot-token
 SLACK_SIGNING_SECRET=your-signing-secret
 SLACK_APP_TOKEN=xapp-your-app-token
 
-# OpenAI Configuration
-OPENAI_API_KEY=sk-your-openai-api-key
-OPENAI_MODEL=gpt-4-turbo-preview
+# Gemini — from https://aistudio.google.com/apikey
+GEMINI_API_KEY=your-gemini-api-key
+GEMINI_MODEL=gemini-1.5-flash
 
-# Database (auto-configured in Docker)
-DATABASE_URL=postgresql://doctor_ai:doctor_ai_password@localhost:5432/doctor_ai_assistant
+# Neon PostgreSQL — from https://neon.tech (connection string)
+DATABASE_URL=postgresql://user:pass@ep-xxx.neon.tech/neondb?sslmode=require
 
-# ChromaDB (auto-configured in Docker)
-CHROMA_HOST=localhost
-CHROMA_PORT=8000
-
-# Security
-ENCRYPTION_KEY=your-32-character-encryption-key-here
-PHI_ENCRYPTION_ENABLED=true
+# Pinecone — from https://app.pinecone.io (dimensions: 768, metric: cosine)
+PINECONE_API_KEY=your-pinecone-api-key
+PINECONE_INDEX=doctor-ai-memory
 
 # Environment
 NODE_ENV=development
 LOG_LEVEL=info
+PHI_ENCRYPTION_ENABLED=false
 ```
 
 ### 3. Slack App Setup
 
 #### Step 1: Create Slack App
-
-1. Go to https://api.slack.com/apps
-2. Click "Create New App" → "From scratch"
-3. Name: "Doctor AI Assistant"
-4. Choose your workspace
+1. Go to [api.slack.com/apps](https://api.slack.com/apps) → **Create New App** → From scratch
+2. Name it and choose your workspace
 
 #### Step 2: Enable Socket Mode
+1. Sidebar → **Socket Mode** → Enable
+2. Generate App-Level Token (scope: `connections:write`) → copy to `SLACK_APP_TOKEN`
 
-1. Go to "Socket Mode" in sidebar
-2. Enable Socket Mode
-3. Generate App-Level Token
-   - Name: "doctor-ai-socket"
-   - Scope: `connections:write`
-4. Copy the token (starts with `xapp-`) to `SLACK_APP_TOKEN`
-
-#### Step 3: Configure Bot
-
-1. Go to "OAuth & Permissions"
-2. Add Bot Token Scopes:
-   - `app_mentions:read`
-   - `chat:write`
-   - `im:history`
-   - `im:read`
-   - `im:write`
-   - `users:read`
-   - `reactions:write`
-3. Install to Workspace
-4. Copy "Bot User OAuth Token" (starts with `xoxb-`) to `SLACK_BOT_TOKEN`
+#### Step 3: Configure Bot Scopes
+1. Sidebar → **OAuth & Permissions** → Bot Token Scopes → add:
+   ```
+   app_mentions:read  chat:write  channels:history
+   im:history  im:write  users:read  users:read.email
+   reactions:write  commands
+   ```
+2. **Install to Workspace** → copy **Bot User OAuth Token** → `SLACK_BOT_TOKEN`
 
 #### Step 4: Enable Events
+1. Sidebar → **Event Subscriptions** → Enable
+2. Subscribe to: `app_mention`, `message.im`
+3. Save Changes
 
-1. Go to "Event Subscriptions"
-2. Enable Events
-3. Subscribe to bot events:
-   - `app_mention`
-   - `message.im`
-4. Save Changes
+#### Step 5: Signing Secret
+1. **Basic Information** → App Credentials → copy **Signing Secret** → `SLACK_SIGNING_SECRET`
 
-#### Step 5: Get Signing Secret
+### 4. Create Pinecone Index
+1. Go to [app.pinecone.io](https://app.pinecone.io) → **Create Index**
+2. Settings: Name `doctor-ai-memory`, Dimensions **768**, Metric **cosine**
+3. Copy API Key → `PINECONE_API_KEY`
 
-1. Go to "Basic Information"
-2. Copy "Signing Secret" to `SLACK_SIGNING_SECRET`
+## 🏃 Running the Project
 
-### 4. Generate Encryption Key
-
-```bash
-node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-```
-
-Copy the output to `ENCRYPTION_KEY` in `.env`
-
-## 🏃 Running Locally
-
-### Option 1: Docker (Recommended)
+### First-time setup
 
 ```bash
-# Make script executable
-chmod +x scripts/docker-dev.sh
+# 1. Install dependencies
+npm install --legacy-peer-deps
 
-# Run setup script
-./scripts/docker-dev.sh
-```
-
-This will:
-- Start PostgreSQL
-- Start ChromaDB
-- Run database migrations
-- Start the application
-
-View logs:
-```bash
-docker-compose logs -f app
-```
-
-### Option 2: Local Development
-
-Start dependencies:
-```bash
-docker-compose up -d postgres chromadb
-```
-
-Run migrations:
-```bash
-npx prisma migrate dev
+# 2. Generate Prisma client
 npx prisma generate
+
+# 3. Push schema to Neon database (creates all tables)
+npx prisma db push
 ```
 
-Start in development mode:
+### Development
+
 ```bash
+# Start with hot-reload
 npm run dev
+```
+
+### Production
+
+```bash
+# Build TypeScript
+npm run build
+
+# Start compiled app
+npm start
+```
+
+### Docker (app only — DB and vector store are online)
+
+```bash
+# Build and run
+docker-compose up --build
+
+# View logs
+docker-compose logs -f app
 ```
 
 ## 📝 Adding a New Agent
@@ -559,50 +536,28 @@ npx prisma migrate deploy
 
 ## 🚀 Production Deployment
 
-### 1. Environment Setup
-
-```bash
-# Production environment variables
+### 1. Set production env vars
+```env
 NODE_ENV=production
 LOG_LEVEL=info
-PHI_ENCRYPTION_ENABLED=true
 ```
 
-### 2. Database
-
+### 2. Run database migrations
 ```bash
-# Run migrations
-npx prisma migrate deploy
-
-# Generate client
 npx prisma generate
+npx prisma db push
 ```
 
-### 3. Docker Deployment
-
+### 3. Build and start
 ```bash
-# Build production image
-docker-compose build
-
-# Start services
-docker-compose up -d
+npm run build
+npm start
 ```
 
-### 4. Health Monitoring
-
-Monitor logs:
+### 4. Or deploy with Docker
 ```bash
+docker-compose up --build -d
 docker-compose logs -f app
-```
-
-Check database health:
-```bash
-docker-compose exec postgres pg_isready
-```
-
-Check ChromaDB:
-```bash
-curl http://localhost:8000/api/v1/heartbeat
 ```
 
 ## 📈 Workflow Example
@@ -665,50 +620,30 @@ curl http://localhost:8000/api/v1/heartbeat
 ### Check Logs
 
 ```bash
-# Application logs
+# Application logs (local dev)
+npm run dev
+
+# Application logs (Docker)
 docker-compose logs -f app
-
-# Database queries
-docker-compose logs postgres
-
-# Vector store
-docker-compose logs chromadb
 ```
 
 ## 🐛 Troubleshooting
 
 ### Slack Not Responding
+- Verify Socket Mode is enabled in [api.slack.com/apps](https://api.slack.com/apps)
+- Check `SLACK_APP_TOKEN` starts with `xapp-`
+- Ensure bot is invited to the channel with `/invite @bot-name`
+- Check event subscriptions include `app_mention` and `message.im`
 
-- Verify Socket Mode is enabled
-- Check `SLACK_APP_TOKEN` is correct
-- Ensure bot is invited to channels
-- Check app event subscriptions
+### Neon Database Connection Failed
+- Verify `DATABASE_URL` includes `?sslmode=require` at the end
+- Check the Neon project is not suspended (free tier auto-suspends)
+- Re-run: `npx prisma db push`
 
-### Database Connection Failed
-
-```bash
-# Check PostgreSQL is running
-docker-compose ps postgres
-
-# View logs
-docker-compose logs postgres
-
-# Recreate container
-docker-compose down
-docker-compose up -d postgres
-```
-
-### ChromaDB Issues
-
-```bash
-# Check health
-curl http://localhost:8000/api/v1/heartbeat
-
-# Recreate with fresh data
-docker-compose down
-docker volume rm doctor-ai-assistant_chroma_data
-docker-compose up -d chromadb
-```
+### Pinecone Issues
+- Verify index dimensions are **768** (matches Gemini `text-embedding-004`)
+- Check index name matches `PINECONE_INDEX` in `.env`
+- Verify `PINECONE_API_KEY` is correct in [app.pinecone.io](https://app.pinecone.io)
 
 ### Agent Not Responding
 
@@ -722,8 +657,9 @@ SELECT * FROM agent_messages WHERE status = 'pending';
 
 - [Slack Bolt SDK Documentation](https://slack.dev/bolt-js)
 - [Prisma Documentation](https://www.prisma.io/docs)
-- [OpenAI API Documentation](https://platform.openai.com/docs)
-- [ChromaDB Documentation](https://docs.trychroma.com)
+- [Google Gemini API](https://ai.google.dev/docs)
+- [Pinecone Documentation](https://docs.pinecone.io)
+- [Neon Documentation](https://neon.tech/docs)
 
 ## 📄 License
 

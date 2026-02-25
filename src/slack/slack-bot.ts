@@ -15,10 +15,10 @@ export class SlackBot {
 
     // Initialize Slack app
     this.app = new App({
-      token: process.env.SLACK_BOT_TOKEN,
-      signingSecret: process.env.SLACK_SIGNING_SECRET,
+      token: process.env.SLACK_BOT_TOKEN!,
+      signingSecret: process.env.SLACK_SIGNING_SECRET!,
       socketMode: true,
-      appToken: process.env.SLACK_APP_TOKEN,
+      appToken: process.env.SLACK_APP_TOKEN!,
       logLevel: process.env.NODE_ENV === 'development' ? LogLevel.DEBUG : LogLevel.INFO,
     });
 
@@ -43,11 +43,11 @@ export class SlackBot {
         }
 
         // Get or create doctor record
-        const doctor = await this.getOrCreateDoctor(event.user, client);
+        const doctor = await this.getOrCreateDoctor(event.user!, client);
 
         // Store Slack message in memory
         await this.ragEngine.storeSlackMessage({
-          userId: event.user,
+          userId: event.user!,
           channelId: event.channel,
           message: text,
           threadTs: event.thread_ts,
@@ -192,7 +192,7 @@ export class SlackBot {
     if (!doctor) {
       // Get user info from Slack
       const userInfo = await client.users.info({ user: slackUserId });
-      
+
       doctor = await prisma.doctor.create({
         data: {
           slackUserId,

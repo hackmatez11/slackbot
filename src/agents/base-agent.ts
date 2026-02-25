@@ -1,13 +1,11 @@
-import OpenAI from 'openai';
+import { GoogleGenerativeAI } from '@google/generative-ai';
 import { AgentConfig, ReasoningStep, RAGContext } from '../types';
 import { MCPServer } from '../mcp/mcp-server';
 import { RAGEngine } from '../rag/rag-engine.service';
 import { logger } from '../utils/logger';
 import { AuditService } from '../database/audit.service';
 
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY,
-});
+const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY!);
 
 export abstract class BaseAgent {
   protected config: AgentConfig;
@@ -168,43 +166,36 @@ When ready to respond to the user, use Action: respond.`;
   }
 
   /**
-   * Call LLM with current context
+   * Call Gemini LLM with current context
    */
   private async callLLM(
     systemPrompt: string,
     userInput: string,
     previousSteps: ReasoningStep[]
   ): Promise<string> {
-    const messages: any[] = [
-      { role: 'system', content: systemPrompt },
-    ];
-
-    // Add conversation history
-    if (this.conversationHistory.length > 0) {
-      this.conversationHistory.forEach(msg => {
-        messages.push({ role: 'user', content: msg });
-      });
-    }
-
-    // Add current input
-    messages.push({ role: 'user', content: userInput });
-
-    // Add previous reasoning steps
-    if (previousSteps.length > 0) {
-      const stepsText = previousSteps.map(s => 
-        `Thought: ${s.thought}\nAction: ${s.action}\n${s.tool ? `Tool: ${s.tool}\n` : ''}${s.observation ? `Observation: ${s.observation}\n` : ''}`
-      ).join('\n');
-      messages.push({ role: 'assistant', content: stepsText });
-    }
-
-    const response = await openai.chat.completions.create({
-      model: process.env.OPENAI_MODEL || 'gpt-4-turbo-preview',
-      messages,
-      temperature: 0.7,
-      max_tokens: 1500,
+    const model = genAI.getGenerativeModel({
+      model: process.env.GEMINI_MODEL || 'gemini-1.5-flash',
+      systemInstruction: systemPrompt,
     });
 
-    return response.choices[0].message.content || '';
+    // Build the user message, including conversation history and previous steps
+    let userMessage = '';
+
+    if (this.conversationHistory.length > 0) {
+      userMessage += this.conversationHistory.join('\n') + '\n\n';
+    }
+
+    userMessage += userInput;
+
+    if (previousSteps.length > 0) {
+      const stepsText = previousSteps.map(s =>
+        `Thought: ${s.thought}\nAction: ${s.action}\n${s.tool ? `Tool: ${s.tool}\n` : ''}${s.observation ? `Observation: ${s.observation}\n` : ''}`
+      ).join('\n');
+      userMessage += `\n\nPrevious reasoning steps:\n${stepsText}`;
+    }
+
+    const result = await model.generateContent(userMessage);
+    return result.response.text();
   }
 
   /**
